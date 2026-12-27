@@ -112,8 +112,18 @@ func _stop_runner() -> void:
 		OS.kill(_runner_pid)
 		print("[dopamine_tools] runner stopped pid=%d" % _runner_pid)
 		_runner_pid = -1
+		_clear_runner_heartbeat()
 	if _dashboard:
 		_dashboard.set_managed_pid(_runner_pid)
+
+
+func _clear_runner_heartbeat() -> void:
+	var dir := _runner_dir()
+	if dir == "":
+		return
+	var hb := dir.path_join("logs/heartbeat")
+	if FileAccess.file_exists(hb):
+		DirAccess.remove_absolute(hb)
 
 
 func _restart_runner() -> void:

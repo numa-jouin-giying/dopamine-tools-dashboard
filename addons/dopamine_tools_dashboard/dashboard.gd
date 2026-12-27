@@ -35,30 +35,43 @@ func _ready() -> void:
 	editor_row.add_child(_editor_text)
 	add_child(editor_row)
 
+	var runner_panel := PanelContainer.new()
+	runner_panel.add_theme_stylebox_override("panel", _make_runner_frame())
+	var runner_box := VBoxContainer.new()
+	runner_box.add_theme_constant_override("separation", 4)
+
+	var runner_title := Label.new()
+	runner_title.text = "Runner"
+	runner_title.add_theme_font_size_override("font_size", 13)
+	runner_box.add_child(runner_title)
+
 	var runner_row := HBoxContainer.new()
 	_runner_dot = _make_dot()
 	_runner_text = Label.new()
 	runner_row.add_child(_runner_dot)
 	runner_row.add_child(_runner_text)
-	add_child(runner_row)
+	runner_box.add_child(runner_row)
 
 	_pid_label = Label.new()
-	add_child(_pid_label)
+	runner_box.add_child(_pid_label)
 
 	var buttons := HBoxContainer.new()
 	var start := Button.new()
-	start.text = "Start Runner"
+	start.text = "Start"
 	start.pressed.connect(func(): start_requested.emit())
 	buttons.add_child(start)
 	var stop := Button.new()
-	stop.text = "Stop Runner"
+	stop.text = "Stop"
 	stop.pressed.connect(func(): stop_requested.emit())
 	buttons.add_child(stop)
 	var restart := Button.new()
-	restart.text = "Restart Runner"
+	restart.text = "Restart"
 	restart.pressed.connect(func(): restart_requested.emit())
 	buttons.add_child(restart)
-	add_child(buttons)
+	runner_box.add_child(buttons)
+
+	runner_panel.add_child(runner_box)
+	add_child(runner_panel)
 
 	_editor_timer = Timer.new()
 	var interval := float(ProjectSettings.get_setting("dopamine_tools/heartbeat_interval_seconds"))
@@ -89,6 +102,19 @@ func _make_dot() -> Label:
 	l.add_theme_font_size_override("font_size", 20)
 	l.custom_minimum_size = Vector2(24, 0)
 	return l
+
+
+func _make_runner_frame() -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	s.bg_color = Color(1, 1, 1, 0.04)
+	s.border_color = Color(0.55, 0.55, 0.60, 0.8)
+	s.set_border_width_all(1)
+	s.set_corner_radius_all(4)
+	s.content_margin_left = 8
+	s.content_margin_right = 8
+	s.content_margin_top = 6
+	s.content_margin_bottom = 6
+	return s
 
 
 func _runner_dir() -> String:
@@ -134,7 +160,7 @@ func _refresh() -> void:
 	var stale := float(ProjectSettings.get_setting("dopamine_tools/stale_after_seconds"))
 	var now := Time.get_unix_time_from_system()
 	_update_row(_editor_dot, _editor_text, "Editor", _read_ts(_editor_hb_path()), now, stale)
-	_update_row(_runner_dot, _runner_text, "Runner", _read_ts(_runner_hb_path()), now, stale)
+	_update_row(_runner_dot, _runner_text, "", _read_ts(_runner_hb_path()), now, stale)
 	if _managed_pid > 0:
 		_pid_label.text = "Managed PID: %d" % _managed_pid
 	else:
@@ -142,14 +168,15 @@ func _refresh() -> void:
 
 
 func _update_row(dot: Label, text: Label, label: String, ts: float, now: float, stale: float) -> void:
+	var prefix := (label + "  ") if label != "" else ""
 	if ts <= 0.0:
 		dot.add_theme_color_override("font_color", COLOR_DEAD)
-		text.text = "%s  missing" % label
+		text.text = "%smissing" % prefix
 		return
 	var age := now - ts
 	if age <= stale:
 		dot.add_theme_color_override("font_color", COLOR_ALIVE)
-		text.text = "%s  (age %.1fs)" % [label, age]
+		text.text = "%sage %.1fs" % [prefix, age]
 	else:
 		dot.add_theme_color_override("font_color", COLOR_STALE)
-		text.text = "%s  stale (age %.1fs)" % [label, age]
+		text.text = "%sstale (age %.1fs)" % [prefix, age]
