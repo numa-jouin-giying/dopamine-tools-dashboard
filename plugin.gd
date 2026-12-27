@@ -1,0 +1,113 @@
+@tool
+extends EditorPlugin
+
+const Dashboard := preload("dashboard.gd")
+
+const SETTINGS := {
+	"dopamine_tools/runner_path": "",
+	"dopamine_tools/python_bin": "",
+	"dopamine_tools/stale_after_seconds": 30.0,
+	"dopamine_tools/heartbeat_interval_seconds": 5.0,
+	"dopamine_tools/auto_start_runner": true,
+}
+
+var _dashboard: Dashboard
+var _runner_pid: int = -1
+
+
+func _enter_tree() -> void:
+	_register_settings()
+	_dashboard = Dashboard.new()
+	_dashboard.name = "Dopamine Tools"
+	_dashboard.start_requested.connect(_start_runner)
+	_dashboard.stop_requested.connect(_stop_runner)
+	_dashboard.restart_requested.connect(_restart_runner)
+	add_control_to_bottom_panel(_dashboard, "Dopamine Tools")
+	_dashboard.set_managed_pid(_runner_pid)
+	if bool(ProjectSettings.get_setting("dopamine_tools/auto_start_runner")):
+		_start_runner()
+
+
+func _exit_tree() -> void:
+	_stop_runner()
+	if _dashboard:
+		remove_control_from_bottom_panel(_dashboard)
+		_dashboard.queue_free()
+		_dashboard = null
+
+
+func _register_settings() -> void:
+	var dirty := false
+	for key in SETTINGS:
+		if not ProjectSettings.has_setting(key):
+			ProjectSettings.set_setting(key, SETTINGS[key])
+			dirty = true
+		ProjectSettings.set_initial_value(key, SETTINGS[key])
+	if dirty:
+		ProjectSettings.save()
+
+
+func _runner_dir() -> String:
+	return str(ProjectSettings.get_setting("dopamine_tools/runner_path")).strip_edges()
+
+
+func _python_bin() -> String:
+	var p: String = str(ProjectSettings.get_setting("dopamine_tools/python_bin")).strip_edges()
+	if p != "":
+		return p
+	var dir := _runner_dir()
+	if dir == "":
+		return "python3"
+	return dir.path_join(".venv/bin/python")
+
+
+func _runner_already_alive() -> bool:
+	var dir := _runner_dir()
+	if dir == "":
+		return false
+	var hb := dir.path_join("logs/heartbeat")
+	if not FileAccess.file_exists(hb):
+		return false
+	var f := FileAccess.open(hb, FileAccess.READ)
+	if f == null:
+		return false
+	var ts := f.get_as_text().strip_edges().to_float()
+	if ts <= 0.0:
+		return false
+	var stale := float(ProjectSettings.get_setting("dopamine_tools/stale_after_seconds"))
+	return Time.get_unix_time_from_system() - ts <= stale
+
+
+func _start_runner() -> void:
+	if _runner_pid > 0:
+		return
+	var dir := _runner_dir()
+	if dir == "":
+		push_warning("dopamine_tools/runner_path is not set")
+		return
+	if _runner_already_alive():
+		print("[dopamine_tools] runner already alive, skipping start")
+		return
+	var python := _python_bin()
+	var pid := OS.create_process(python, [dir.path_join("runner.py"), "--watch"])
+	if pid > 0:
+		_runner_pid = pid
+		print("[dopamine_tools] runner started pid=%d" % pid)
+	else:
+		push_warning("Failed to start runner (python=%s, dir=%s)" % [python, dir])
+	if _dashboard:
+		_dashboard.set_managed_pid(_runner_pid)
+
+
+func _stop_runner() -> void:
+	if _runner_pid > 0:
+		OS.kill(_runner_pid)
+		print("[dopamine_tools] runner stopped pid=%d" % _runner_pid)
+		_runner_pid = -1
+	if _dashboard:
+		_dashboard.set_managed_pid(_runner_pid)
+
+
+func _restart_runner() -> void:
+	_stop_runner()
+	_start_runner()
