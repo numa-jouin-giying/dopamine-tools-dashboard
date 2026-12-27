@@ -3,13 +3,13 @@ extends EditorPlugin
 
 const Dashboard := preload("dashboard.gd")
 
-const SETTINGS := {
-	"dopamine_tools/runner_path": "",
-	"dopamine_tools/python_bin": "",
-	"dopamine_tools/stale_after_seconds": 30.0,
-	"dopamine_tools/heartbeat_interval_seconds": 5.0,
-	"dopamine_tools/auto_start_runner": true,
-}
+const SETTINGS := [
+	{"name": "dopamine_tools/runner_path", "type": TYPE_STRING, "hint": PROPERTY_HINT_GLOBAL_DIR, "default": ""},
+	{"name": "dopamine_tools/python_bin", "type": TYPE_STRING, "hint": PROPERTY_HINT_GLOBAL_FILE, "default": ""},
+	{"name": "dopamine_tools/stale_after_seconds", "type": TYPE_FLOAT, "hint": PROPERTY_HINT_RANGE, "hint_string": "1.0,3600.0,1.0,or_greater", "default": 30.0},
+	{"name": "dopamine_tools/heartbeat_interval_seconds", "type": TYPE_FLOAT, "hint": PROPERTY_HINT_RANGE, "hint_string": "1.0,300.0,1.0,or_greater", "default": 5.0},
+	{"name": "dopamine_tools/auto_start_runner", "type": TYPE_BOOL, "default": true},
+]
 
 var _dashboard: Dashboard
 var _runner_pid: int = -1
@@ -38,11 +38,19 @@ func _exit_tree() -> void:
 
 func _register_settings() -> void:
 	var dirty := false
-	for key in SETTINGS:
+	for info in SETTINGS:
+		var key: String = info["name"]
+		var default_value = info["default"]
 		if not ProjectSettings.has_setting(key):
-			ProjectSettings.set_setting(key, SETTINGS[key])
+			ProjectSettings.set_setting(key, default_value)
 			dirty = true
-		ProjectSettings.set_initial_value(key, SETTINGS[key])
+		ProjectSettings.set_initial_value(key, default_value)
+		var prop := {"name": key, "type": info["type"]}
+		if info.has("hint"):
+			prop["hint"] = info["hint"]
+		if info.has("hint_string"):
+			prop["hint_string"] = info["hint_string"]
+		ProjectSettings.add_property_info(prop)
 	if dirty:
 		ProjectSettings.save()
 
