@@ -9,15 +9,31 @@ dopamine ツールチェーン（[ai-task-runner](https://github.com/numa-jouin-
 
 ## インストール
 
+このリポジトリは `addons/dopamine_tools_dashboard/` にアドオン本体を抱える構造です。game プロジェクトの `addons/dopamine_tools_dashboard` として symlink か clone で配置します。
+
+### symlink (推奨 / dopamine ワークスペース想定)
+
 ```sh
-cd <game-project>/addons
-git clone https://github.com/numa-jouin-giying/dopamine-tools-dashboard.git
+# 隣に dopamine-tools-dashboard を clone してある前提
+cd <game-project>
+mkdir -p addons
+ln -s ../../dopamine-tools-dashboard/addons/dopamine_tools_dashboard addons/dopamine_tools_dashboard
 ```
 
-もしくは submodule:
+### clone 直配置
 
 ```sh
-git submodule add https://github.com/numa-jouin-giying/dopamine-tools-dashboard.git addons/dopamine-tools-dashboard
+cd <game-project>
+git clone https://github.com/numa-jouin-giying/dopamine-tools-dashboard.git /tmp/dtd
+cp -r /tmp/dtd/addons/dopamine_tools_dashboard addons/
+rm -rf /tmp/dtd
+```
+
+### submodule
+
+```sh
+git submodule add https://github.com/numa-jouin-giying/dopamine-tools-dashboard.git vendor/dopamine-tools-dashboard
+ln -s ../vendor/dopamine-tools-dashboard/addons/dopamine_tools_dashboard addons/dopamine_tools_dashboard
 ```
 
 Godot エディタで `Project > Project Settings > Plugins` を開き、`Dopamine Tools Dashboard` を Enable。
