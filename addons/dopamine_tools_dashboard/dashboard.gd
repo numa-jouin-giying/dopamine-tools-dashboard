@@ -5,8 +5,13 @@ signal start_requested
 signal stop_requested
 signal restart_requested
 
-var _editor_hb_label: Label
-var _runner_hb_label: Label
+const COLOR_ALIVE := Color(0.30, 0.85, 0.35)
+const COLOR_DEAD := Color(0.90, 0.25, 0.25)
+
+var _editor_dot: Label
+var _editor_text: Label
+var _runner_dot: Label
+var _runner_text: Label
 var _pid_label: Label
 var _editor_timer: Timer
 var _poll_timer: Timer
@@ -22,11 +27,21 @@ func _ready() -> void:
 	title.add_theme_font_size_override("font_size", 16)
 	add_child(title)
 
-	_editor_hb_label = Label.new()
-	_runner_hb_label = Label.new()
+	var editor_row := HBoxContainer.new()
+	_editor_dot = _make_dot()
+	_editor_text = Label.new()
+	editor_row.add_child(_editor_dot)
+	editor_row.add_child(_editor_text)
+	add_child(editor_row)
+
+	var runner_row := HBoxContainer.new()
+	_runner_dot = _make_dot()
+	_runner_text = Label.new()
+	runner_row.add_child(_runner_dot)
+	runner_row.add_child(_runner_text)
+	add_child(runner_row)
+
 	_pid_label = Label.new()
-	add_child(_editor_hb_label)
-	add_child(_runner_hb_label)
 	add_child(_pid_label)
 
 	var buttons := HBoxContainer.new()
@@ -65,6 +80,14 @@ func set_managed_pid(pid: int) -> void:
 	_managed_pid = pid
 	if _pid_label:
 		_refresh()
+
+
+func _make_dot() -> Label:
+	var l := Label.new()
+	l.text = "●"
+	l.add_theme_font_size_override("font_size", 20)
+	l.custom_minimum_size = Vector2(24, 0)
+	return l
 
 
 func _runner_dir() -> String:
@@ -109,18 +132,23 @@ func _read_ts(path: String) -> float:
 func _refresh() -> void:
 	var stale := float(ProjectSettings.get_setting("dopamine_tools/stale_after_seconds"))
 	var now := Time.get_unix_time_from_system()
-	_editor_hb_label.text = "Editor: %s" % _status(_read_ts(_editor_hb_path()), now, stale)
-	_runner_hb_label.text = "Runner: %s" % _status(_read_ts(_runner_hb_path()), now, stale)
+	_update_row(_editor_dot, _editor_text, "Editor", _read_ts(_editor_hb_path()), now, stale)
+	_update_row(_runner_dot, _runner_text, "Runner", _read_ts(_runner_hb_path()), now, stale)
 	if _managed_pid > 0:
 		_pid_label.text = "Managed PID: %d" % _managed_pid
 	else:
 		_pid_label.text = "Managed PID: (not launched by this editor)"
 
 
-func _status(ts: float, now: float, stale: float) -> String:
+func _update_row(dot: Label, text: Label, label: String, ts: float, now: float, stale: float) -> void:
 	if ts <= 0.0:
-		return "missing"
+		dot.add_theme_color_override("font_color", COLOR_DEAD)
+		text.text = "%s  missing" % label
+		return
 	var age := now - ts
 	if age <= stale:
-		return "ALIVE (age=%.1fs)" % age
-	return "STALE (age=%.1fs)" % age
+		dot.add_theme_color_override("font_color", COLOR_ALIVE)
+		text.text = "%s  (age %.1fs)" % [label, age]
+	else:
+		dot.add_theme_color_override("font_color", COLOR_DEAD)
+		text.text = "%s  stale (age %.1fs)" % [label, age]
