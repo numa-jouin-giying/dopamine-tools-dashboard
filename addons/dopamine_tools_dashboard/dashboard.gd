@@ -6,6 +6,7 @@ signal stop_requested
 signal restart_requested
 
 const COLOR_ALIVE := Color(0.30, 0.85, 0.35)
+const COLOR_STALE := Color(0.95, 0.80, 0.20)
 const COLOR_DEAD := Color(0.90, 0.25, 0.25)
 
 var _editor_dot: Label
@@ -150,5 +151,5 @@ func _update_row(dot: Label, text: Label, label: String, ts: float, now: float, 
 		dot.add_theme_color_override("font_color", COLOR_ALIVE)
 		text.text = "%s  (age %.1fs)" % [label, age]
 	else:
-		dot.add_theme_color_override("font_color", COLOR_DEAD)
+		dot.add_theme_color_override("font_color", COLOR_STALE)
 		text.text = "%s  stale (age %.1fs)" % [label, age]
