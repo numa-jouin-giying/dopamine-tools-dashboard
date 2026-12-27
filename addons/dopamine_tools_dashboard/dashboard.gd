@@ -41,7 +41,7 @@ func _ready() -> void:
 	runner_box.add_theme_constant_override("separation", 4)
 
 	var runner_title := Label.new()
-	runner_title.text = "Runner"
+	runner_title.text = "AI Task Runner"
 	runner_title.add_theme_font_size_override("font_size", 13)
 	runner_box.add_child(runner_title)
 
