@@ -6,6 +6,8 @@ dopamine ツールチェーン（[ai-task-runner](https://github.com/numa-jouin-
 - **Runner heartbeat**: ai-task-runner が書く `<runner>/logs/heartbeat` を読み、稼働状態を表示
 - **ランチャー**: プロジェクトを開いたとき自動で `runner.py --watch` を起動、閉じたら停止
 - **ダッシュボード**: Bottom panel にエディタ / runner の生存状態、管理中 PID、Start/Stop/Restart ボタンを表示
+- **実行状況**は `logs/status.json` から2秒ごとに読み取り、タスクID・タイトル・担当AI・工程・経過時間・再試行回数を表示します。
+- **質問とレビュー**から回答・修正依頼・承認ができます。
 
 ## インストール
 
@@ -88,6 +90,16 @@ Managed PID: 54321
 
 `heartbeat format v1`: ファイルに `<float unix timestamp>\n` を1行で書き込み（原子書き込み）。
 対応 runner: [ai-task-runner](https://github.com/numa-jouin-giying/ai-task-runner) >= heartbeat.py 導入版。
+
+## 質問とレビュー
+
+更新済みの Runner（review.py を含む）と組み合わせて使います。底部パネルの「質問とレビュー」を開き、上部の一覧から対象を選びます。新しい履歴が先に表示されます。「一覧を更新」で最新のチケットを読み直せます。
+
+- **要回答** では回答を入力し「回答して再開」を押します。
+- **レビュー** では実際の変更と動作を確認し、「承認して完了」を押すか、修正内容を入力して「修正依頼」を押します。
+- 保留する場合はそのまま閉じます。未送信の下書きは永続保存されません。
+
+回答と修正依頼はチケットを実行待ちに戻します。Runner が停止中の場合は Start で監視を開始してください。
 
 ## License
 

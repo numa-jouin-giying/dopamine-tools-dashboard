@@ -13,6 +13,7 @@ var _editor_dot: Label
 var _editor_text: Label
 var _runner_dot: Label
 var _runner_text: Label
+var _task_label: Label
 var _pid_label: Label
 var _editor_timer: Timer
 var _poll_timer: Timer
@@ -52,6 +53,11 @@ func _ready() -> void:
 	runner_row.add_child(_runner_text)
 	runner_box.add_child(runner_row)
 
+	_task_label = Label.new()
+	_task_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_task_label.custom_minimum_size.x = 200
+	runner_box.add_child(_task_label)
+
 	_pid_label = Label.new()
 	runner_box.add_child(_pid_label)
 
@@ -68,6 +74,12 @@ func _ready() -> void:
 	restart.text = "Restart"
 	restart.pressed.connect(func(): restart_requested.emit())
 	buttons.add_child(restart)
+	var reviews := preload("review_dialog.gd").new()
+	add_child(reviews)
+	var review_button := Button.new()
+	review_button.text = "質問とレビュー"
+	review_button.pressed.connect(func(): reviews.popup_centered_clamped(Vector2i(780, 560)))
+	buttons.add_child(review_button)
 	runner_box.add_child(buttons)
 
 	runner_panel.add_child(runner_box)
@@ -160,7 +172,9 @@ func _refresh() -> void:
 	var stale := float(ProjectSettings.get_setting("dopamine_tools/stale_after_seconds"))
 	var now := Time.get_unix_time_from_system()
 	_update_row(_editor_dot, _editor_text, "Editor", _read_ts(_editor_hb_path()), now, stale)
-	_update_row(_runner_dot, _runner_text, "", _read_ts(_runner_hb_path()), now, stale)
+	var ts := _read_ts(_runner_hb_path())
+	_update_row(_runner_dot, _runner_text, "", ts, now, stale)
+	_task_label.text = _task_summary(now) if ts > 0 and now - ts <= stale else "タスク状況を確認できません"
 	if _managed_pid > 0:
 		_pid_label.text = "Managed PID: %d" % _managed_pid
 	else:
@@ -180,3 +194,31 @@ func _update_row(dot: Label, text: Label, label: String, ts: float, now: float, 
 	else:
 		dot.add_theme_color_override("font_color", COLOR_STALE)
 		text.text = "%sstale (age %.1fs)" % [prefix, age]
+
+
+func _task_summary(now: float) -> String:
+	var file := FileAccess.open(_runner_dir().path_join("logs/status.json"), FileAccess.READ)
+	if file == null:
+		return "タスク情報なし"
+	var parser := JSON.new()
+	if parser.parse(file.get_as_text()) != OK or not parser.data is Dictionary:
+		return "タスク情報を読み取れません"
+	var data: Dictionary = parser.data
+	match data.get("state"):
+		"idle":
+			return "タスク待機中"
+		"invalid":
+			return "チケットの形式・IDを確認してください"
+		"recovery":
+			return "%s  復旧待ち" % data.get("task_id", "")
+		"running":
+			var phase := "Godot 検証中" if data.get("phase") == "validating" else "AI 実装中"
+			var seconds := maxi(0, int(now - float(data.get("started_at", now))))
+			var elapsed := "%02d:%02d" % [floori(seconds / 60.0), seconds % 60]
+			var retries := int(data.get("retry_count", 0))
+			var retry := "  再試行 %d 回目" % retries if retries > 0 else ""
+			return "%s  %s\n%s  ·  %s  ·  %s%s" % [
+				data.get("task_id", ""), data.get("title", ""),
+				str(data.get("agent", "")).capitalize(), phase, elapsed, retry]
+		_:
+			return "タスク情報なし"
