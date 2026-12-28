@@ -107,3 +107,98 @@ class StatusTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.change()
         self.update.assert_not_called()
+
+
+class EditTest(unittest.TestCase):
+    TICKET = ('---\nid: TASK-002\nstatus: {status}\npriority: mid\nagent: codex\n'
+              'depends_on: [TASK-001]\nretry_count: 1\n---\n\n# 移動\n\n## 目的\n\n歩く\n\n'
+              '## レビュー履歴\n\n### 2026-12-01 AIからの質問\n\n> 速度は？\n\n'
+              '## AI作業ログ\n\n- 2026-12-01 needs_input — 質問\n')
+
+    def setUp(self):
+        import sys
+        import tempfile
+        from pathlib import Path
+        runner_dir = Path(__file__).resolve().parents[2] / 'dopamine-runner'
+        if not (runner_dir / 'runner.py').exists():
+            self.skipTest('dopamine-runner が隣にありません')
+        sys.path.insert(0, str(runner_dir))
+        self.addCleanup(sys.path.remove, str(runner_dir))
+        from runner import read, update
+        self.read, self.update = read, update
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.logs = self.root / 'logs'
+        self.path = self.root / 'TASK-002.md'
+        self.write('needs_input')
+        self.rows = {'TASK-001': dict(deps=[]), 'TASK-002': dict(deps=['TASK-001']),
+                     'TASK-003': dict(deps=['TASK-002'])}
+
+    def write(self, status):
+        self.path.write_text(self.TICKET.format(status=status))
+
+    def request(self, **changes):
+        from addons.dopamine_tools_dashboard.board_data import revision
+        values = dict(id='TASK-002', action='edit', revision=revision(self.path.read_text()),
+                      title='移動', spec='## 目的\n\n歩く', agent='codex', priority='mid',
+                      parents=['TASK-001'], minutes=0)
+        values.update(changes)
+        return values
+
+    def edit(self, request):
+        from addons.dopamine_tools_dashboard.board_data import edit
+        return edit(self.logs, self.path, request, self.read, self.update, self.rows)
+
+    def test_edit_keeps_history_and_undo(self):
+        from addons.dopamine_tools_dashboard.board_data import latest_backup, revision
+        original = self.path.read_text()
+        result = self.edit(self.request(agent='claude', priority='high', minutes=30,
+                                        title='走る', spec='## 目的\n\n走る'))
+        self.assertEqual(result['changed'], ['title', 'spec', 'agent', 'priority', 'minutes'])
+        meta, body, raw = self.read(self.path)
+        self.assertEqual((meta['agent'], meta['priority'], meta['estimate_minutes']), ('claude', 'high', 30))
+        self.assertEqual((meta['status'], meta['retry_count']), ('needs_input', 1))
+        self.assertIn('# 走る\n\n## 目的\n\n走る\n\n## レビュー履歴', body)
+        self.assertIn('> 速度は？', body)
+        self.assertIn('担当AI codex → claude', body.partition('## AI作業ログ')[2])
+        backup = latest_backup(self.logs, 'TASK-002')
+        self.assertEqual((backup['raw'], backup['after']), (original, revision(raw)))
+        self.edit(self.request(action='undo'))
+        meta, body, _ = self.read(self.path)
+        self.assertEqual((meta['agent'], meta['priority']), ('codex', 'mid'))
+        self.assertNotIn('estimate_minutes', meta)
+        self.assertIn('# 移動\n\n## 目的\n\n歩く\n\n## レビュー履歴', body)
+
+    def test_rejected_edits_change_nothing(self):
+        original = self.path.read_text()
+        for changes in (dict(revision='old'), dict(parents=['TASK-003']), dict(parents=['TASK-002']),
+                        dict(parents=['TASK-404']), dict(spec='x\n## AI作業ログ'), dict(title='a\nb'),
+                        dict(agent='gpt'), dict(minutes=-1), {}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                self.edit(self.request(**changes))
+        with self.assertRaises(ValueError):
+            self.edit(self.request(action='undo'))
+        for status in ('running', 'done'):
+            self.write(status)
+            with self.subTest(status=status), self.assertRaises(ValueError):
+                self.edit(self.request(agent='claude'))
+        self.write('needs_input')
+        self.assertEqual(self.path.read_text(), original)
+        (self.logs / 'TASK-002.push.json').touch()
+        with self.assertRaises(ValueError):
+            self.edit(self.request(agent='claude'))
+
+    def test_undo_refused_after_later_change(self):
+        self.edit(self.request(agent='claude'))
+        self.path.write_text(self.path.read_text() + '\n追記\n')
+        with self.assertRaises(ValueError):
+            self.edit(self.request(action='undo'))
+
+    def test_runner_busy(self):
+        import fcntl
+        self.logs.mkdir()
+        with (self.logs / 'game.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with self.assertRaises(ValueError):
+                self.edit(self.request(agent='claude'))

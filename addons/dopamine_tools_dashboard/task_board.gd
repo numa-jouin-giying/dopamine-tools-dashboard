@@ -18,11 +18,18 @@ const STATES := {
 }
 const ACTIONS := ["needs_input", "review", "recovery", "blocked"]
 const SOURCE := "res://addons/dopamine_tools_dashboard/board_data.py"
+# Settings are locked while the Runner owns the ticket and after approval.
+const LOCKED := ["running", "unknown", "recovery", "done"]
+const AGENTS := {"codex": "Codex", "claude": "Claude"}
+const PRIORITIES := {"high": "高", "mid": "中", "low": "低"}
 
 var status_dialog := ConfirmationDialog.new()
 var status_choice := OptionButton.new()
 var status_note := Label.new()
 var editing := {}
+var edit_dialog := ConfirmationDialog.new()
+var edit_note := Label.new()
+var pending_edit := {}
 var refresh_pending := false
 var graph := GraphEdit.new()
 var legend := Label.new()
@@ -66,7 +73,14 @@ func _ready() -> void:
 	status_choice.item_selected.connect(_describe_status)
 	status_dialog.confirmed.connect(_save_status)
 	add_child(form)
-	form.submitted.connect(_create)
+	form.submitted.connect(_submit_form)
+	form.undo_requested.connect(_confirm_undo)
+	add_child(edit_dialog)
+	edit_dialog.dialog_hide_on_ok = false
+	edit_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	edit_note.custom_minimum_size = Vector2(420, 120) * scale_factor
+	edit_dialog.add_child(edit_note)
+	edit_dialog.confirmed.connect(_save_edit)
 	create_button.text = "＋ タスクを追加"
 	create_button.disabled = true
 	create_button.pressed.connect(_open_form)
@@ -202,6 +216,68 @@ func _write(data: Dictionary, error_label: Label) -> Dictionary:
 		error_label.text = "保存結果を確認できません。一覧を更新してください"
 		return {}
 	return result
+
+
+func _submit_form(data: Dictionary) -> void:
+	if data.get("action") != "edit":
+		_create(data)
+		return
+	var item: Dictionary = form.editing
+	var lines := []
+	if data.title != item.title:
+		lines.append("タスク名  %s → %s" % [item.title, data.title])
+	if data.spec != item.spec:
+		lines.append("本文を更新")
+	if data.agent != item.agent:
+		lines.append("担当 AI  %s → %s" % [AGENTS[item.agent], AGENTS[data.agent]])
+	if data.priority != item.priority:
+		lines.append("優先度  %s → %s" % [PRIORITIES[item.priority], PRIORITIES[data.priority]])
+	if data.parents != item.deps:
+		lines.append("親タスク  %s → %s" % [", ".join(item.deps) if item.deps else "なし",
+				", ".join(data.parents) if data.parents else "なし"])
+	if data.minutes != (item.minutes if item.minutes else 0):
+		lines.append("見積  %s → %s" % [str(item.minutes) if item.minutes else "未設定",
+				str(data.minutes) if data.minutes else "未設定"])
+	if lines.is_empty():
+		form.error.text = "変更はありません"
+		return
+	lines.append("")
+	if data.agent != item.agent and item.status in ["needs_input", "review", "blocked"]:
+		lines.append("レビュー履歴と現在の差分は新しい担当 AI に引き継がれます。")
+	if item.status == "ready":
+		lines.append("実行待ちのため、保存後すぐに Runner が新しい設定で開始する場合があります。")
+	lines.append("変更前のチケットは Runner の logs/edits に保存され、直後なら元に戻せます。")
+	_ask_edit(data, item.id + " の設定を変更しますか？", "\n".join(lines), "保存する")
+
+
+func _confirm_undo(item: Dictionary) -> void:
+	_ask_edit({"action": "undo", "id": item.id, "revision": item.revision},
+			item.id + " の直前の編集を取り消しますか？",
+			"タスク名・本文・担当 AI・優先度・親タスク・見積を編集前に戻します。\n状態とレビュー履歴は変わりません。",
+			"元に戻す")
+
+
+func _ask_edit(data: Dictionary, heading: String, text: String, action: String) -> void:
+	pending_edit = data
+	edit_dialog.title = heading
+	edit_note.text = text
+	edit_dialog.get_ok_button().text = action
+	edit_dialog.popup_centered_clamped(Vector2i(500, 260) * scale_factor)
+
+
+func _save_edit() -> void:
+	var result := _write(pending_edit, edit_note)
+	if result.is_empty():
+		return
+	edit_dialog.hide()
+	form.hide()
+	summary.text = result.id + " の設定を更新しました"
+	refresh_pending = worker.is_started()
+	refresh()
+
+
+func _edit_settings(key: String) -> void:
+	form.open_edit(rows[key], rows)
 
 
 func _create(data: Dictionary) -> void:
@@ -437,6 +513,13 @@ func _add_card(item: Dictionary, pos: Vector2) -> void:
 	if change.disabled:
 		change.tooltip_text = "実行中は変更できません。復旧待ちはタスク名から操作してください"
 	change.pressed.connect(_edit_status.bind(item.id))
+	var settings := Button.new()
+	settings.text = "編集"
+	settings.disabled = item.status in LOCKED
+	settings.tooltip_text = "実行中・復旧待ち・完了のタスクは編集できません" if settings.disabled \
+			else "タスク名・本文・担当 AI・優先度・親タスク・見積を変更"
+	settings.pressed.connect(_edit_settings.bind(item.id))
+	footer.add_child(settings)
 	footer.add_child(change)
 	card.add_child(footer)
 	card.set_slot(0, not item.deps.is_empty(), 0, EDGE, not item.children.is_empty(), 0, EDGE)

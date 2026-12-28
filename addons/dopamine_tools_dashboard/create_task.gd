@@ -2,6 +2,7 @@
 extends ConfirmationDialog
 
 signal submitted(data: Dictionary)
+signal undo_requested(item: Dictionary)
 
 var task_name := LineEdit.new()
 var body := TextEdit.new()
@@ -11,7 +12,10 @@ var priority := OptionButton.new()
 var minutes := SpinBox.new()
 var enqueue := CheckBox.new()
 var error := Label.new()
+var notice := Label.new()
 var template := ""
+var editing := {}
+var undo_button: Button
 
 
 func _ready() -> void:
@@ -49,20 +53,56 @@ func _ready() -> void:
 	enqueue.text = "実行待ちにする（親がすべて完了すると Runner が処理）"
 	enqueue.toggled.connect(func(value): get_ok_button().text = "実行待ちで追加" if value else "未着手で追加")
 	box.add_child(enqueue)
+	notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	notice.text = "レビュー履歴と AI 作業ログは編集対象外で、そのまま残ります。"
+	box.add_child(notice)
 	error.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	error.add_theme_color_override("font_color", Color("ff8980"))
 	box.add_child(error)
 	confirmed.connect(_submit)
+	undo_button = add_button("直前の編集を元に戻す", true, "undo")
+	custom_action.connect(func(action):
+		if action == "undo":
+			undo_requested.emit(editing))
 
 
 func open_form(rows: Dictionary, selected: Array, text: String) -> void:
+	editing = {}
+	title = "タスクを追加"
 	template = text
 	task_name.clear()
 	body.text = template
 	enqueue.button_pressed = false
+	enqueue.visible = true
+	notice.visible = false
+	undo_button.visible = false
 	get_ok_button().text = "未着手で追加"
 	minutes.value = 0
+	agent.select(0)
 	priority.select(1)
+	_show(rows, selected)
+
+
+# Edit the settings of an existing ticket. Status changes stay in the status dialog.
+func open_edit(item: Dictionary, rows: Dictionary) -> void:
+	editing = item
+	title = item.id + " の設定を編集"
+	template = ""
+	task_name.text = item.title
+	body.text = item.spec
+	enqueue.visible = false
+	notice.visible = true
+	undo_button.visible = item.get("undo", false)
+	get_ok_button().text = "変更内容を確認"
+	minutes.value = item.minutes if item.minutes else 0
+	agent.select(["codex", "claude"].find(item.agent))
+	priority.select(["high", "mid", "low"].find(item.priority))
+	var others := rows.duplicate()
+	others.erase(item.id)
+	_show(others, item.deps)
+
+
+func _show(rows: Dictionary, selected: Array) -> void:
 	error.text = ""
 	parents.clear()
 	for item in rows.values():
@@ -79,13 +119,33 @@ func _submit() -> void:
 	if task_name.text.strip_edges().is_empty():
 		error.text = "タスク名を入力してください"
 		return
-	if enqueue.button_pressed and body.text.strip_edges() in ["", template.strip_edges()]:
+	var ready: bool = enqueue.button_pressed if editing.is_empty() else editing.status == "ready"
+	if ready and body.text.strip_edges() in ["", template.strip_edges()]:
 		error.text = "実行する作業内容を記入してください"
 		return
 	var deps := []
+	if not editing.is_empty():
+		# Keep IDs without a ticket so saving does not drop them silently.
+		for dep in editing.deps:
+			if not dep in parents_ids():
+				deps.append(dep)
 	for index in parents.get_selected_items():
 		deps.append(parents.get_item_metadata(index))
+	if not editing.is_empty():
+		submitted.emit({"action": "edit", "id": editing.id, "revision": editing.revision,
+				"title": task_name.text.strip_edges(), "spec": body.text.strip_edges(), "parents": deps,
+				"agent": ["codex", "claude"][agent.selected],
+				"priority": ["high", "mid", "low"][priority.selected],
+				"minutes": int(minutes.value)})
+		return
 	submitted.emit({"title": task_name.text, "body": body.text, "parents": deps,
 			"agent": ["codex", "claude"][agent.selected],
 			"priority": ["high", "mid", "low"][priority.selected],
 			"minutes": int(minutes.value), "status": "ready" if enqueue.button_pressed else "backlog"})
+
+
+func parents_ids() -> Array:
+	var ids := []
+	for index in parents.item_count:
+		ids.append(parents.get_item_metadata(index))
+	return ids
