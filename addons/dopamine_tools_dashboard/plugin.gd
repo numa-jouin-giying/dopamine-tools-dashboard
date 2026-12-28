@@ -11,25 +11,53 @@ const SETTINGS := [
 	{"name": "dopamine_tools/auto_start_runner", "type": TYPE_BOOL, "default": true},
 ]
 
+const TaskBoard := preload("task_board.gd")
+var _board: TaskBoard
 var _dashboard: Dashboard
 var _runner_pid: int = -1
+
+
+func _has_main_screen() -> bool:
+	return true
+
+
+func _get_plugin_name() -> String:
+	return "Tasks"
+
+
+func _get_plugin_icon() -> Texture2D:
+	return EditorInterface.get_base_control().get_theme_icon("GraphEdit", "EditorIcons")
+
+
+func _make_visible(enabled: bool) -> void:
+	if _board:
+		_board.visible = enabled
 
 
 func _enter_tree() -> void:
 	_register_settings()
 	_dashboard = Dashboard.new()
 	_dashboard.name = "Dopamine Tools"
+	_dashboard.tasks_requested.connect(func(): EditorInterface.set_main_screen_editor(_get_plugin_name()))
 	_dashboard.start_requested.connect(_start_runner)
 	_dashboard.stop_requested.connect(_stop_runner)
 	_dashboard.restart_requested.connect(_restart_runner)
 	add_control_to_bottom_panel(_dashboard, "Dopamine Tools")
 	_dashboard.set_managed_pid(_runner_pid)
+	_board = TaskBoard.new()
+	_board.hide()
+	_board.review_requested.connect(_dashboard.reviews.open_task)
+	_dashboard.reviews.visibility_changed.connect(_board.refresh)
+	EditorInterface.get_editor_main_screen().add_child(_board)
 	if bool(ProjectSettings.get_setting("dopamine_tools/auto_start_runner")):
 		_start_runner()
 
 
 func _exit_tree() -> void:
 	_stop_runner()
+	if _board:
+		_board.queue_free()
+		_board = null
 	if _dashboard:
 		remove_control_from_bottom_panel(_dashboard)
 		_dashboard.queue_free()

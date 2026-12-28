@@ -16,6 +16,7 @@ var confirm := ConfirmationDialog.new()
 var refresh := Button.new()
 var worker := Thread.new()
 var pending := {}
+var _requested_id := ""
 
 
 func _ready() -> void:
@@ -132,13 +133,21 @@ func _exit_tree() -> void:
 		worker.wait_to_finish()
 
 
+func open_task(task_id: String) -> void:
+	_requested_id = task_id
+	popup_centered_clamped(Vector2i(780, 560))
+
+
 func _reload() -> void:
+	var requested := _requested_id
+	_requested_id = ""
 	if worker.is_started():
 		return
 	notice.text = ""
 	var rows: Variant = _request({})
 	if not rows is Array:
-		return
+		picker.clear()
+		rows = []
 	picker.clear()
 	for item in rows:
 		var label := "要回答" if item.status == "needs_input" else "レビュー"
@@ -160,12 +169,25 @@ func _reload() -> void:
 	if empty:
 		detail.text = "対応待ちのタスクはありません"
 	else:
-		picker.select(0)
-		_select(0)
+		var index := 0
+		if not requested.is_empty():
+			index = -1
+			for i in picker.item_count:
+				if picker.get_item_metadata(i).id == requested:
+					index = i
+					break
+		picker.select(index)
+		if index >= 0:
+			_select(index)
+		else:
+			detail.text = "このタスクは対応待ちではありません。一覧から選択してください。"
+			reply.visible = false
+			submit.visible = false
 
 
 func _select(index: int) -> void:
 	var item: Dictionary = picker.get_item_metadata(index)
+	submit.visible = true
 	detail.text = item.detail
 	detail.scroll_vertical = 0
 	reply.text = drafts.get(item.revision, "")

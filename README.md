@@ -2,12 +2,19 @@
 
 dopamine ツールチェーン（[ai-task-runner](https://github.com/numa-jouin-giying/ai-task-runner)）を Godot エディタ内から監視・操作するための EditorPlugin アドオン。
 
+[0.5.0 の変更履歴](CHANGELOG.md) · [Tasks タブ](#tasks-タブ) · [質問とレビュー](#質問とレビュー)
+
+- **Tasks** では依存関係を確認し、ノードからタスクの作成・状態変更・レビューができます。
 - **Editor heartbeat**: Godot エディタ稼働中の間、`<runner>/logs/editor-heartbeat` に unix timestamp を書き続ける
 - **Runner heartbeat**: ai-task-runner が書く `<runner>/logs/heartbeat` を読み、稼働状態を表示
 - **ランチャー**: プロジェクトを開いたとき自動で `runner.py --watch` を起動、閉じたら停止
 - **ダッシュボード**: Bottom panel にエディタ / runner の生存状態、管理中 PID、Start/Stop/Restart ボタンを表示
 - **実行状況**は `logs/status.json` から2秒ごとに読み取り、タスクID・タイトル・担当AI・工程・経過時間・再試行回数を表示します。
 - **質問とレビュー**から回答・修正依頼・承認ができます。
+
+## 動作環境
+
+Godot 4（4.7 で検証）、macOS または Linux、Python 3.10 以上と PyYAML を使用します。先に Runner のセットアップを完了し、`config.yaml` の `paths.docs` と `paths.game` を設定してください。Tasks とレビューには `runner.py`、`review.py`、`delivery.py` が揃った Runner が必要です。
 
 ## インストール
 
@@ -68,28 +75,61 @@ Godot エディタで `Project > Project Settings > Plugins` を開き、`Dopami
 - エディタがクラッシュした場合は runner が orphan 化する。次回起動時は heartbeat fresh を見て自動起動をスキップ
 
 ### ダッシュボードの表示例
-```
+
+```text
 Dopamine Tools Dashboard
-Editor: ALIVE (age=0.4s)
-Runner: ALIVE (age=3.1s)
+● Editor  age 0.4s
+AI Task Runner
+● age 3.1s
+TASK-004  移動処理
+Codex · AI 実装中 · 04:21
 Managed PID: 54321
-[Start Runner] [Stop Runner] [Restart Runner]
+[Start] [Stop] [Restart] [質問とレビュー] [Tasks を開く]
 ```
 
-- `ALIVE` = 直近 `stale_after_seconds` 以内に heartbeat 更新あり
-- `STALE` = heartbeat は存在するが古い
-- `missing` = heartbeat ファイルがない / 読めない / 形式不正
+緑は正常、黄の `stale` は更新の遅延、赤の `missing` はファイルがないか読み取れない状態です。Runner は AI の実行中も5秒ごとに heartbeat を更新します。
 
 ## 既知の制限
 
-- runner の 1 回の tick が最大 `scheduler.timeout_seconds`（既定 900 秒）ブロックし得るため、`stale_after_seconds` は少なくとも `timeout_seconds + scheduler.interval_seconds` 以上を推奨
-- エディタクラッシュで orphan 化した runner の PID は追跡できない。Stop/Restart ボタンは無効化される（手動で `ps` / `kill` するか、heartbeat が stale 化するまで待つ）
-- macOS / Linux を想定。Windows では `python_bin` を `.venv/Scripts/python.exe` 等に明示的に設定する必要あり
+- エディタが起動していない Runner の PID は管理しません。外部で起動した Runner は起動元から停止してください。
+- タスクの状態変更はファイルロックに Python の `fcntl` を使用するため、Windows ネイティブ環境には対応していません。
 
 ## 対応 heartbeat 書式
 
 `heartbeat format v1`: ファイルに `<float unix timestamp>\n` を1行で書き込み（原子書き込み）。
 対応 runner: [ai-task-runner](https://github.com/numa-jouin-giying/ai-task-runner) >= heartbeat.py 導入版。
+
+## Tasks タブ
+
+Godot 上部の「Tasks」または下部の Dopamine Tools にある「Tasks を開く」を押すと、チケットをノードで表示します。表示中は3秒ごとに更新します。Runner と同じ Python 環境で `board_data.py` がチケットを取得します。下部パネルの起動・停止や「質問とレビュー」も引き続き使えます。
+
+- ノードのタスク名を押すと、要回答・レビュー・失敗・復旧待ちの場合は該当チケットの操作画面が開きます。実行中や実行待ちの場合は内容を読み取り専用で確認できます。
+- 線は `depends_on` の依存先から後続タスクへ引かれます。タイトルバーをドラッグして配置を変更できます。「整列」で元の配置に戻せます。配置変更はチケットや実行順に影響しません。
+- 完了したタスクは「完了も表示」で確認できます。未完了タスクの前提となる backlog も表示します。
+
+### タスクを追加する
+
+「＋ タスクを追加」を押して名前と本文を入力します。本文の初期値には Obsidian の `Templates/Task.md` の見出し以降を使います。担当 AI、優先度、見積時間も設定できます。親ノードを選んでから開くと、その ID が選択済みになります。フォームから親を追加・解除することもできます。
+
+- 「未着手で追加」は `backlog` で保存し、Runner は実行しません。「未着手」で表示を切り替えます。実行待ちの前提となる未着手タスクは常に表示します。
+- 「実行待ちにする」にチェックを入れて追加すると `ready` で保存します。監視中の Runner は依存条件が満たされ次第、実行できます。
+- 保存先は設定された保管庫の `Tasks/TASK-番号.md` です。ID は自動採番し、既存のファイルは上書きしません。
+
+### ステータスを変更する
+
+各ノードの「状態変更」で変更先を選び、「変更する」を押します。未着手・実行待ち・要回答・レビュー・失敗を選べます。完了したタスクも「完了も表示」から再開できます。変更はチケットの status と AI 作業ログに記録されます。未着手または実行待ちに戻すと再試行回数は 0 になります。
+
+- 手動でレビューに移しても Godot の検証は走りません。レビューから完了を選ぶと既存の承認画面が開きます。
+- 実行中は Runner が状態を管理します。復旧待ちはタスク名から再実行・復元・破棄を選びます。プッシュ保留中は送信を先に完了してください。
+- Runner が処理中の場合や表示後にファイルが更新された場合は、処理終了後に最新のノードからやり直してください。
+
+### 親子関係とクリティカルパス
+
+子のチケットの `depends_on` に前提となる親の ID を列挙します。たとえば `depends_on: [TASK-001, TASK-002]` の場合、両方の親が done になってから子が実行可能になります。ノードのタスク名にカーソルを合わせると親子の ID と見積が表示されます。
+
+- オレンジの線と ◆ は未完了の最長経路を示します。通常の依存関係は灰色です。経路が同じ長さならすべて強調します。
+- 対象の全チケットに YAML で `estimate_minutes: 30` のように正の整数を設定すると、見積時間の合計でクリティカルパスを計算します。未設定があれば全件を等しい重みで数えます。
+- 完了分、レビュー待ち時間、Runner の順番待ちは計算に含みません。循環や不明な依存先があれば強調を止め、理由を表示します。
 
 ## 質問とレビュー
 
@@ -118,6 +158,14 @@ Runner の監視中に「質問とレビュー」から「復旧待ち」の対�
 ## 失敗した実行の破棄
 
 「失敗」「復旧待ち」で「破棄」を選び、確認するとタスクを backlog に戻します。ログは Runner の `logs/archive/` に移ります。実装差分は残ります。「再実行」も選べます。
+
+## テスト
+
+Runner とこのリポジトリが同じ親ディレクトリにある場合、このリポジトリのルートで次のコマンドを実行します。
+
+```sh
+../dopamine-runner/.venv/bin/python -B -m unittest discover -s tests
+```
 
 ## License
 

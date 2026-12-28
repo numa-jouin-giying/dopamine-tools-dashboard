@@ -1,6 +1,7 @@
 @tool
 extends VBoxContainer
 
+signal tasks_requested
 signal start_requested
 signal stop_requested
 signal restart_requested
@@ -13,6 +14,7 @@ var _editor_dot: Label
 var _editor_text: Label
 var _runner_dot: Label
 var _runner_text: Label
+var reviews := preload("review_dialog.gd").new()
 var _task_label: Label
 var _pid_label: Label
 var _editor_timer: Timer
@@ -74,12 +76,15 @@ func _ready() -> void:
 	restart.text = "Restart"
 	restart.pressed.connect(func(): restart_requested.emit())
 	buttons.add_child(restart)
-	var reviews := preload("review_dialog.gd").new()
 	add_child(reviews)
 	var review_button := Button.new()
 	review_button.text = "質問とレビュー"
 	review_button.pressed.connect(func(): reviews.popup_centered_clamped(Vector2i(780, 560)))
 	buttons.add_child(review_button)
+	var tasks_button := Button.new()
+	tasks_button.text = "Tasks を開く"
+	tasks_button.pressed.connect(func(): tasks_requested.emit())
+	buttons.add_child(tasks_button)
 	runner_box.add_child(buttons)
 
 	runner_panel.add_child(runner_box)
