@@ -48,6 +48,7 @@ class CreationTest(unittest.TestCase):
         import yaml
         from addons.dopamine_tools_dashboard.board_data import create
         existing = self.tasks / 'TASK-009.md'
+        self.request['parent_id'] = 'TASK-008'
         existing.write_text('preserved')
         result = create(self.tasks, {'TASK-008': {}}, self.request)
         self.assertEqual(existing.read_text(), 'preserved')
@@ -55,6 +56,7 @@ class CreationTest(unittest.TestCase):
         raw = (self.tasks / 'TASK-010.md').read_text()
         meta = yaml.safe_load(raw.split('---')[1])
         self.assertEqual(meta['depends_on'], ['TASK-008'])
+        self.assertEqual(meta['parent_id'], 'TASK-008')
         self.assertEqual(meta['estimate_minutes'], 25)
         self.assertEqual(meta['status'], 'ready')
 
@@ -169,6 +171,25 @@ class EditTest(unittest.TestCase):
         self.assertEqual((meta['agent'], meta['priority']), ('codex', 'mid'))
         self.assertNotIn('estimate_minutes', meta)
         self.assertIn('# 移動\n\n## 目的\n\n歩く\n\n## レビュー履歴', body)
+
+    def test_hierarchy_is_independent_of_execution_order(self):
+        self.edit(self.request(parent_id='TASK-003'))
+        meta, _, _ = self.read(self.path)
+        self.assertEqual(meta['parent_id'], 'TASK-003')
+        self.assertEqual(meta['depends_on'], ['TASK-001'])
+        self.edit(self.request(priority='high'))
+        self.assertEqual(self.read(self.path)[0]['parent_id'], 'TASK-003')
+        self.edit(self.request(parent_id='', parents=[]))
+        self.assertNotIn('parent_id', self.read(self.path)[0])
+        self.edit(self.request(action='undo'))
+        self.assertEqual(self.read(self.path)[0]['parent_id'], 'TASK-003')
+
+    def test_invalid_hierarchy(self):
+        self.rows['TASK-003']['parent_id'] = 'TASK-001'
+        self.rows['TASK-001']['parent_id'] = 'TASK-002'
+        for parent in ('TASK-003', 'TASK-002', 'TASK-404'):
+            with self.assertRaises(ValueError):
+                self.edit(self.request(parent_id=parent))
 
     def test_rejected_edits_change_nothing(self):
         original = self.path.read_text()

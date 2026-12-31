@@ -102,7 +102,7 @@ func _ready() -> void:
 	var key_row := HBoxContainer.new()
 	add_child(key_row)
 	var direction := Label.new()
-	direction.text = "親（前提） → 子（後続）    "
+	direction.text = "先行 → 後続    "
 	key_row.add_child(direction)
 	legend.add_theme_color_override("font_color", CRITICAL)
 	legend.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -171,7 +171,7 @@ func _describe_status(index: int) -> void:
 	status_dialog.get_ok_button().text = "承認画面へ" if target == "done" else "変更する"
 	status_note.text = {
 		"backlog": "自動実行の対象から外します。実装とログは残ります。",
-		"ready": "親タスクがすべて完了すると Runner が実行できます。",
+		"ready": "先行タスクがすべて完了すると Runner が実行できます。",
 		"needs_input": "質問とレビューで人間からの回答を待ちます。",
 		"review": "検証は実行せず、承認または修正依頼を待ちます。",
 		"blocked": "実行を保留します。質問とレビューから再実行できます。",
@@ -232,8 +232,11 @@ func _submit_form(data: Dictionary) -> void:
 		lines.append("担当 AI  %s → %s" % [AGENTS[item.agent], AGENTS[data.agent]])
 	if data.priority != item.priority:
 		lines.append("優先度  %s → %s" % [PRIORITIES[item.priority], PRIORITIES[data.priority]])
+	if data.parent_id != item.parent_id:
+		lines.append("親タスク  %s → %s" % [item.parent_id if item.parent_id else "なし",
+				data.parent_id if data.parent_id else "なし"])
 	if data.parents != item.deps:
-		lines.append("親タスク  %s → %s" % [", ".join(item.deps) if item.deps else "なし",
+		lines.append("先行タスク  %s → %s" % [", ".join(item.deps) if item.deps else "なし",
 				", ".join(data.parents) if data.parents else "なし"])
 	if data.minutes != (item.minutes if item.minutes else 0):
 		lines.append("見積  %s → %s" % [str(item.minutes) if item.minutes else "未設定",
@@ -253,7 +256,7 @@ func _submit_form(data: Dictionary) -> void:
 func _confirm_undo(item: Dictionary) -> void:
 	_ask_edit({"action": "undo", "id": item.id, "revision": item.revision},
 			item.id + " の直前の編集を取り消しますか？",
-			"タスク名・本文・担当 AI・優先度・親タスク・見積を編集前に戻します。\n状態とレビュー履歴は変わりません。",
+			"タスク名・本文・担当 AI・優先度・親タスク・先行タスク・見積を編集前に戻します。\n状態とレビュー履歴は変わりません。",
 			"元に戻す")
 
 
@@ -471,6 +474,8 @@ func _add_card(item: Dictionary, pos: Vector2) -> void:
 	var card := GraphNode.new()
 	card.name = item.id
 	card.title = item.id + "   " + STATES[item.status][0]
+	if item.parent_id:
+		card.title += "  親 " + item.parent_id
 	if item.critical:
 		card.title = "◆ " + card.title
 		for label in card.get_titlebar_hbox().get_children():
@@ -482,8 +487,12 @@ func _add_card(item: Dictionary, pos: Vector2) -> void:
 	button.text = item.title
 	button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	button.tooltip_text = item.title
-	button.tooltip_text += "\n親  " + (", ".join(item.deps) if item.deps else "なし")
-	button.tooltip_text += "\n子  " + (", ".join(item.children) if item.children else "なし")
+	button.tooltip_text += "\n親  " + (item.parent_id if item.parent_id else "なし")
+	for child in rows.values():
+		if child.parent_id == item.id:
+			button.tooltip_text += "\n子  " + child.id + " " + child.title
+	button.tooltip_text += "\n先行  " + (", ".join(item.deps) if item.deps else "なし")
+	button.tooltip_text += "\n後続  " + (", ".join(item.children) if item.children else "なし")
 	if item.minutes:
 		button.tooltip_text += "\n見積  %d 分" % item.minutes
 	button.custom_minimum_size.y = 44 * scale_factor
@@ -517,7 +526,7 @@ func _add_card(item: Dictionary, pos: Vector2) -> void:
 	settings.text = "編集"
 	settings.disabled = item.status in LOCKED
 	settings.tooltip_text = "実行中・復旧待ち・完了のタスクは編集できません" if settings.disabled \
-			else "タスク名・本文・担当 AI・優先度・親タスク・見積を変更"
+			else "タスク名・本文・担当 AI・優先度・親タスク・先行タスク・見積を変更"
 	settings.pressed.connect(_edit_settings.bind(item.id))
 	footer.add_child(settings)
 	footer.add_child(change)

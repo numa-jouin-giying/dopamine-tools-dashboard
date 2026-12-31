@@ -6,6 +6,7 @@ signal undo_requested(item: Dictionary)
 
 var task_name := LineEdit.new()
 var body := TextEdit.new()
+var hierarchy := OptionButton.new()
 var parents := ItemList.new()
 var agent := OptionButton.new()
 var priority := OptionButton.new()
@@ -44,13 +45,15 @@ func _ready() -> void:
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	body.placeholder_text = "目的・作業範囲・完了条件"
 	box.add_child(body)
+	hierarchy.fit_to_longest_item = false
+	box.add_child(hierarchy)
 	var heading := Label.new()
-	heading.text = "親タスク（任意・複数選択可）"
+	heading.text = "先行タスク（実行条件・複数選択可）"
 	box.add_child(heading)
 	parents.select_mode = ItemList.SELECT_TOGGLE
 	parents.custom_minimum_size.y = 100
 	box.add_child(parents)
-	enqueue.text = "実行待ちにする（親がすべて完了すると Runner が処理）"
+	enqueue.text = "実行待ちにする（先行タスクがすべて完了すると Runner が処理）"
 	enqueue.toggled.connect(func(value): get_ok_button().text = "実行待ちで追加" if value else "未着手で追加")
 	box.add_child(enqueue)
 	notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -104,8 +107,20 @@ func open_edit(item: Dictionary, rows: Dictionary) -> void:
 
 func _show(rows: Dictionary, selected: Array) -> void:
 	error.text = ""
+	hierarchy.clear()
+	hierarchy.add_item("親タスク（分類用）　なし")
+	hierarchy.set_item_metadata(0, "")
+	var current: String = editing.get("parent_id", "")
+	if current and not rows.has(current):
+		hierarchy.add_item("親タスク　" + current + "（不明）")
+		hierarchy.set_item_metadata(1, current)
+		hierarchy.select(1)
 	parents.clear()
 	for item in rows.values():
+		hierarchy.add_item("親タスク　" + item.id + "   " + item.title)
+		hierarchy.set_item_metadata(hierarchy.item_count - 1, item.id)
+		if current == item.id:
+			hierarchy.select(hierarchy.item_count - 1)
 		var index := parents.add_item(item.id + "   " + item.title)
 		parents.set_item_metadata(index, item.id)
 		if item.id in selected:
@@ -134,11 +149,13 @@ func _submit() -> void:
 	if not editing.is_empty():
 		submitted.emit({"action": "edit", "id": editing.id, "revision": editing.revision,
 				"title": task_name.text.strip_edges(), "spec": body.text.strip_edges(), "parents": deps,
+				"parent_id": hierarchy.get_selected_metadata(),
 				"agent": ["codex", "claude"][agent.selected],
 				"priority": ["high", "mid", "low"][priority.selected],
 				"minutes": int(minutes.value)})
 		return
 	submitted.emit({"title": task_name.text, "body": body.text, "parents": deps,
+			"parent_id": hierarchy.get_selected_metadata(),
 			"agent": ["codex", "claude"][agent.selected],
 			"priority": ["high", "mid", "low"][priority.selected],
 			"minutes": int(minutes.value), "status": "ready" if enqueue.button_pressed else "backlog"})

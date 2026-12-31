@@ -19,7 +19,7 @@ MANUAL = ('backlog', 'ready', 'needs_input', 'review', 'blocked')
 # Sections the Runner and review flow own. Edits never touch them.
 MARKERS = ('## レビュー履歴', '## AI作業ログ')
 FIELDS = dict(title='タスク名', spec='本文', agent='担当AI', priority='優先度',
-              parents='親タスク', minutes='見積')
+              parent_id='親タスク', parents='先行タスク', minutes='見積')
 
 
 def revision(raw):
@@ -51,7 +51,7 @@ def split(body, fallback=''):
 def settings(meta, body, fallback=''):
     _, title, spec, _ = split(body, fallback)
     return dict(title=title, spec=spec, agent=meta['agent'], priority=meta['priority'],
-                parents=list(meta['depends_on']), minutes=meta.get('estimate_minutes') or 0)
+                parent_id=meta.get('parent_id') or '', parents=list(meta['depends_on']), minutes=meta.get('estimate_minutes') or 0)
 
 
 def change_status(logs, path, request, read, update):
@@ -73,6 +73,17 @@ def change_status(logs, path, request, read, update):
         return dict(id=key, status=target)
 
 
+def check_parent(key, parent, rows, previous=''):
+    if not isinstance(parent, str) or (parent and parent not in rows and parent != previous):
+        raise ValueError('親タスクが見つかりません。一覧を更新してください')
+    seen = {key}
+    while parent:
+        if parent in seen:
+            raise ValueError('親子関係が循環します')
+        seen.add(parent)
+        parent = rows.get(parent, {}).get('parent_id')
+
+
 def check_settings(key, values, rows, old_parents=()):
     title, spec, parents, minutes = values['title'], values['spec'], values['parents'], values['minutes']
     if not isinstance(title, str) or not title.strip() or len(title.strip().splitlines()) != 1:
@@ -85,18 +96,18 @@ def check_settings(key, values, rows, old_parents=()):
         raise ValueError('見積時間が不正です')
     if (not isinstance(parents, list) or not all(isinstance(p, str) for p in parents)
             or len(set(parents)) != len(parents)):
-        raise ValueError('親タスクが不正です')
+        raise ValueError('先行タスクが不正です')
     # Unknown IDs already on the ticket may stay; new ones must exist.
     if not set(parents) <= rows.keys() | set(old_parents):
-        raise ValueError('親タスクが見つかりません。一覧を更新してください')
+        raise ValueError('先行タスクが見つかりません。一覧を更新してください')
     if key in parents:
-        raise ValueError('自分自身を親にはできません')
+        raise ValueError('自分自身を先行タスクにはできません')
     pending = list(parents)
     seen = set()
     while pending:
         parent = pending.pop()
         if parent == key:
-            raise ValueError(f'循環依存になります（{key} は既に指定した親の前提です）')
+            raise ValueError(f'循環依存になります（{key} は既に指定した先行タスクの前提です）')
         if parent not in seen and parent in rows:
             seen.add(parent)
             pending.extend(rows[parent]['deps'])
@@ -122,7 +133,11 @@ def edit(logs, path, request, read, update, rows):
                 raise ValueError('元に戻せる編集がありません（編集後にチケットが更新されています）')
             values = backup['before']
         else:
-            values = {name: request[name] for name in FIELDS}
+            values = {name: request[name] for name in FIELDS if name != 'parent_id'}
+            if request.get('parent_id') is not None:
+                values['parent_id'] = request['parent_id']
+        values.setdefault('parent_id', before['parent_id'])
+        check_parent(key, values['parent_id'], rows, before['parent_id'])
         values = dict(values, title=values['title'].strip(), spec=values['spec'].strip())
         check_settings(key, values, rows, before['parents'])
         changed = [name for name in FIELDS if values[name] != before[name]]
@@ -134,6 +149,10 @@ def edit(logs, path, request, read, update, rows):
         body = prefix + f"# {values['title']}\n\n" + (values['spec'] + '\n' if values['spec'] else '')
         body += '\n' + rest if rest else ''
         meta = dict(meta, agent=values['agent'], priority=values['priority'], depends_on=values['parents'])
+        if values['parent_id']:
+            meta['parent_id'] = values['parent_id']
+        else:
+            meta.pop('parent_id', None)
         meta.pop('estimate_minutes', None)
         if values['minutes']:
             meta['estimate_minutes'] = values['minutes']
@@ -158,6 +177,8 @@ def edit(logs, path, request, read, update, rows):
 def describe(name, old, new):
     if name == 'spec':
         return '本文を更新'
+    if name == 'parent_id':
+        old, new = old or 'なし', new or 'なし'
     if name == 'parents':
         old, new = ', '.join(old) or 'なし', ', '.join(new) or 'なし'
     if name == 'minutes':
@@ -190,7 +211,7 @@ def collect(root, request=None):
         paths[key] = path
         heading = re.search(r'^#[ \t]+(.+)$', body, re.M)
         rows[key] = dict(id=key, revision=revision(raw), title=heading[1].strip() if heading else path.stem,
-                         status=meta['status'], agent=meta['agent'], deps=meta['depends_on'],
+                         status=meta['status'], agent=meta['agent'], deps=meta['depends_on'], parent_id=meta.get('parent_id') or '',
                          minutes=meta.get('estimate_minutes'), priority=meta['priority'],
                          spec=split(body, path.stem)[2],
                          detail=body.partition('## AI作業ログ')[0].strip())
@@ -230,7 +251,7 @@ def create(tasks, rows, request):
     if not title or len(title.splitlines()) != 1:
         raise ValueError('タスク名を1行で入力してください')
     if not isinstance(parents, list) or not set(parents) <= rows.keys():
-        raise ValueError('親タスクが見つかりません。一覧を更新してください')
+        raise ValueError('先行タスクが見つかりません。一覧を更新してください')
     if request['agent'] not in ('codex', 'claude') or request['priority'] not in ('high', 'mid', 'low'):
         raise ValueError('担当AIまたは優先度が不正です')
     if request['status'] not in ('backlog', 'ready') or type(minutes) is not int or minutes < 0:
@@ -244,6 +265,10 @@ def create(tasks, rows, request):
         key = f'TASK-{number:03d}'
         meta = dict(id=key, status=request['status'], priority=request['priority'],
                     agent=request['agent'], depends_on=parents, retry_count=0)
+        parent = request.get('parent_id', '')
+        check_parent(key, parent, rows)
+        if parent:
+            meta['parent_id'] = parent
         if minutes:
             meta['estimate_minutes'] = minutes
         with tempfile.NamedTemporaryFile('w', dir=tasks, encoding='utf-8') as tmp:
@@ -314,7 +339,8 @@ def annotate(rows):
 if __name__ == '__main__':
     try:
         request = json.loads(base64.b64decode(sys.argv[2], validate=True)) if len(sys.argv) > 2 else None
-        print(json.dumps(collect(Path(sys.argv[1]).resolve(), request), ensure_ascii=False))
+        # Godot OS.execute may decode chunks separately, splitting UTF-8 characters.
+        print(json.dumps(collect(Path(sys.argv[1]).resolve(), request), ensure_ascii=True))
     except (OSError, RuntimeError, ValueError, KeyError, AttributeError, TypeError, ImportError, yaml.YAMLError) as error:
         print(error)
         sys.exit(1)
