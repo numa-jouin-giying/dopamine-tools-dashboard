@@ -1,10 +1,32 @@
 import unittest
 
-from addons.dopamine_tools_dashboard.board_data import annotate
+from addons.dopamine_tools_dashboard.board_data import annotate, hierarchy
 
 
 def task(*parents, minutes=None, status='ready'):
     return dict(deps=list(parents), minutes=minutes, status=status)
+
+
+class HierarchyTest(unittest.TestCase):
+    def test_leaf_progress_includes_hidden_backlog(self):
+        rows = dict(A=task(minutes=99), B=dict(task(), parent_id='A'),
+                    C=dict(task(status='done'), parent_id='B'),
+                    D=dict(task(minutes=12, status='running'), parent_id='B'),
+                    E=dict(task(status='backlog'), parent_id='A'))
+        hierarchy(rows)
+        self.assertEqual(rows['A']['subtasks'], ['B', 'E'])
+        self.assertEqual(rows['C']['tree_root'], 'A')
+        self.assertEqual(rows['A']['progress'], dict(total=3, done=1, running=1, minutes=12, unknown=1))
+        self.assertEqual(rows['B']['progress']['total'], 2)
+
+    def test_orphan_and_cycle_stay_visible(self):
+        rows = dict(A=dict(task(), parent_id='B'), B=dict(task(), parent_id='A'),
+                    C=dict(task(), parent_id='missing'))
+        hierarchy(rows)
+        for key, row in rows.items():
+            self.assertEqual(row['tree_root'], key)
+            self.assertEqual(row['tree_parent'], '')
+            self.assertFalse(row['subtasks'])
 
 
 class CriticalPathTest(unittest.TestCase):

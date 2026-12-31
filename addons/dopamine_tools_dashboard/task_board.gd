@@ -31,6 +31,9 @@ var edit_dialog := ConfirmationDialog.new()
 var edit_note := Label.new()
 var pending_edit := {}
 var refresh_pending := false
+var tree := Tree.new()
+var flat := false
+var collapsed_ids := {}
 var graph := GraphEdit.new()
 var legend := Label.new()
 var summary := Label.new()
@@ -49,6 +52,8 @@ var worker := Thread.new()
 var rows := {}
 var cards := {}
 var positions := {}
+var frames := []
+var grouping := {}
 var scale_factor := 1.0
 
 
@@ -85,6 +90,8 @@ func _ready() -> void:
 	create_button.disabled = true
 	create_button.pressed.connect(_open_form)
 	bar.add_child(create_button)
+	backlog.button_pressed = true
+	completed.button_pressed = true
 	backlog.text = "未着手"
 	backlog.toggled.connect(func(_value): _render())
 	bar.add_child(backlog)
@@ -112,6 +119,23 @@ func _ready() -> void:
 	graph.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	graph.show_arrange_button = false
 	graph.minimap_enabled = false
+	var mode := OptionButton.new()
+	mode.add_item("階層ツリー")
+	mode.add_item("依存グラフ")
+	mode.add_item("リスト")
+	key_row.add_child(mode)
+	key_row.move_child(mode, 0)
+	mode.item_selected.connect(func(index):
+		flat = index == 2
+		tree.visible = index != 1
+		graph.visible = index == 1
+		direction.visible = graph.visible
+		arrange.visible = graph.visible
+		_render())
+	graph.hide()
+	arrange.hide()
+	direction.hide()
+	_setup_tree()
 	add_child(graph)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -371,11 +395,21 @@ func _process(_delta: float) -> void:
 					item.status = state.state
 					item.phase = state.get("phase", "")
 					item.started = state.get("started_at", 0)
-	if rows != data or cards.is_empty() or summary.text.begins_with("更新失敗"):
+	if rows != data or (graph.visible and cards.is_empty()) or summary.text.begins_with("更新失敗"):
 		rows = data
 		_render()
 	if not created_id.is_empty():
-		if cards.has(created_id):
+		if tree.visible and rows.has(created_id):
+			var created := tree.get_root()
+			while created:
+				if created.get_metadata(0) == created_id:
+					created.uncollapse_tree()
+					created.select(0)
+					tree.scroll_to_item(created)
+					break
+				created = created.get_next_in_tree()
+			created_id = ""
+		elif cards.has(created_id):
 			var node: GraphNode = cards[created_id]
 			node.selected = true
 			graph.scroll_offset = (node.position_offset + node.size * 0.5) * graph.zoom - graph.size * 0.5
@@ -415,7 +449,10 @@ func _render(remember := true) -> void:
 		graph.remove_child(card)
 		card.queue_free()
 	cards.clear()
-	var fit := positions.is_empty()
+	for frame in frames:
+		graph.remove_child(frame)
+		frame.queue_free()
+	frames.clear()
 	var visible_rows := {}
 	var running := 0
 	var waiting := 0
@@ -429,26 +466,51 @@ func _render(remember := true) -> void:
 			running += int(status == "running")
 			waiting += int(status in ACTIONS)
 	summary.text = "実行中 %d    対応待ち %d    表示 %d" % [running, waiting, visible_rows.size()]
+	if tree.visible:
+		_render_tree(visible_rows)
+		return
 	hint.visible = visible_rows.is_empty()
 	if visible_rows.is_empty():
 		hint.text = "進行中のタスクはありません"
 		hint.text += "\n「＋ タスクを追加」から作成できます"
 		summary.text = "表示 0 件"
 	var depths := {}
-	var occupied := []
-	for key in visible_rows:
-		if positions.has(key):
-			occupied.append(Rect2(positions[key], Vector2(280, 140) * scale_factor))
+	var groups := {}
+	var next_grouping := {}
 	for item in visible_rows.values():
-		var depth := _depth(item.id, visible_rows, depths, {})
-		var pos := Vector2(36 + 338 * depth, 36) * scale_factor
-		if positions.has(item.id):
-			pos = positions[item.id]
-		else:
-			while occupied.any(func(rect): return rect.intersects(Rect2(pos, Vector2(280, 140) * scale_factor))):
-				pos.y += 164 * scale_factor
-			occupied.append(Rect2(pos, Vector2(280, 140) * scale_factor))
-		_add_card(item, pos)
+		next_grouping[item.id] = item.tree_root
+		if not groups.has(item.tree_root):
+			groups[item.tree_root] = []
+		groups[item.tree_root].append(item.id)
+	if next_grouping != grouping:
+		positions.clear()
+		grouping = next_grouping
+	var fit := positions.is_empty()
+	var occupied := []
+	var top := 78.0
+	var roots := groups.keys()
+	roots.sort()
+	for key in roots:
+		var frame := GraphFrame.new()
+		frame.name = "Group_" + key
+		frame.title = key + "  " + rows[key].title.left(32)
+		frame.autoshrink_enabled = true
+		graph.add_child(frame)
+		frames.append(frame)
+		var counts := {}
+		var height := 0
+		groups[key].sort()
+		for id in groups[key]:
+			var depth := _depth(id, visible_rows, depths, {})
+			var index: int = counts.get(depth, 0)
+			counts[depth] = index + 1
+			height = maxi(height, index + 1)
+			var pos := Vector2(48 + 352 * depth, top + 178 * index) * scale_factor
+			pos = positions.get(id, pos)
+			_add_card(rows[id], pos)
+			graph.attach_graph_element_to_frame(id, frame.name)
+			occupied.append(Rect2(pos, Vector2(300, 150) * scale_factor))
+		top += height * 178 + 108
 	if fit and not occupied.is_empty():
 		var extent := Vector2.ZERO
 		for rect in occupied:
@@ -561,3 +623,129 @@ func _open(key: String) -> void:
 		contents.text = "%s  ·  %s  ·  %s\n\n%s" % [item.agent.capitalize(), phase, clock, contents.text]
 	contents.scroll_vertical = 0
 	inspector.popup_centered_clamped(Vector2i(680, 480))
+
+
+func _setup_tree() -> void:
+	tree.columns = 3
+	tree.hide_root = true
+	tree.hide_folding = false
+	tree.column_titles_visible = true
+	tree.set_column_title(0, "タスク（ダブルクリックで詳細）")
+	tree.set_column_title(1, "配下の進捗・残り見積")
+	tree.set_column_title(2, "状態・操作")
+	tree.set_column_expand_ratio(0, 3)
+	tree.set_column_custom_minimum_width(1, 235 * scale_factor)
+	tree.set_column_custom_minimum_width(2, 202 * scale_factor)
+	tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	tree.item_activated.connect(func(): _open(tree.get_selected().get_metadata(0)))
+	tree.button_clicked.connect(_tree_action)
+	tree.set_drag_forwarding(_drag_task, _can_move, _move_task)
+	add_child(tree)
+
+
+func _tree_action(node: TreeItem, _column: int, action: int, _mouse: int) -> void:
+	var key: String = node.get_metadata(0)
+	match action:
+		0:
+			form.open_form(rows, [], template, key)
+		1:
+			_edit_settings(key)
+		2:
+			_edit_status(key)
+
+
+func _drag_task(at: Vector2) -> Variant:
+	var node := tree.get_item_at_position(at)
+	if not node:
+		return null
+	var key: String = node.get_metadata(0)
+	if rows[key].status in LOCKED:
+		return null
+	var label := Label.new()
+	label.text = key + "  " + rows[key].title
+	tree.set_drag_preview(label)
+	tree.drop_mode_flags = Tree.DROP_MODE_ON_ITEM
+	return {"task": key, "revision": rows[key].revision}
+
+
+func _can_move(at: Vector2, data: Variant) -> bool:
+	if not data is Dictionary or not rows.has(data.get("task")):
+		return false
+	var target := tree.get_item_at_position(at)
+	var key: String = target.get_metadata(0) if target else ""
+	if key == rows[data.task].parent_id:
+		return false
+	while key:
+		if key == data.task:
+			return false
+		key = rows[key].tree_parent
+	return true
+
+
+func _move_task(at: Vector2, data: Variant) -> void:
+	var target := tree.get_item_at_position(at)
+	var key: String = target.get_metadata(0) if target else ""
+	_ask_edit({"action":"reparent", "id":data.task, "parent_id":key, "revision":data.revision},
+			data.task + " の親を変更しますか？", "変更先　" + (key if key else "親なし"), "変更する")
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_DRAG_END and is_instance_valid(tree):
+		tree.drop_mode_flags = Tree.DROP_MODE_DISABLED
+
+
+func _tree_row(parent: TreeItem, item: Dictionary, visible_ids: Dictionary, folded: Dictionary) -> void:
+	var node := tree.create_item(parent)
+	node.set_metadata(0, item.id)
+	node.set_text(0, ("◆ " if item.critical else "") + item.id + "  " + item.title)
+	node.set_tooltip_text(0, item.title + "\n先行  " + ", ".join(item.deps))
+	if item.critical:
+		node.set_custom_color(0, CRITICAL)
+	var p: Dictionary = item.progress
+	if item.subtasks:
+		var pct := roundi(100.0 * p.done / p.total)
+		node.set_text(1, "%d%%  %d/%d  実行 %d  残 %d分" % [pct, p.done, p.total, p.running, p.minutes]
+				+ (" ＋未見積%d" % p.unknown if p.unknown else ""))
+	elif item.status != "done":
+		node.set_text(1, "%d分" % item.minutes if item.minutes else "未見積")
+	node.set_text(2, STATES[item.status][0])
+	node.set_custom_color(2, STATES[item.status][1])
+	node.add_button(2, get_theme_icon("Add", "EditorIcons"), 0, false, "子タスクを追加")
+	node.add_button(2, get_theme_icon("Edit", "EditorIcons"), 1, item.status in LOCKED, "親を変更" if item.status == "done" else "設定を編集")
+	node.add_button(2, get_theme_icon("Reload", "EditorIcons"), 2, item.status in LOCKED, "状態変更")
+	if flat:
+		return
+	for key in item.subtasks:
+		if visible_ids.has(key):
+			_tree_row(node, rows[key], visible_ids, folded)
+	node.collapsed = folded.has(item.id)
+
+
+func _render_tree(visible_rows: Dictionary) -> void:
+	var old := tree.get_root()
+	if old and not tree.hide_folding:
+		collapsed_ids.clear()
+		var pending := old.get_children()
+		while pending:
+			var node: TreeItem = pending.pop_back()
+			if node.collapsed:
+				collapsed_ids[node.get_metadata(0)] = true
+			pending.append_array(node.get_children())
+	tree.clear()
+	tree.hide_folding = flat
+	var root := tree.create_item()
+	if flat:
+		for item in visible_rows.values():
+			_tree_row(root, item, visible_rows, {})
+		return
+	var visible_ids := visible_rows.duplicate()
+	for item in visible_rows.values():
+		var parent: String = item.tree_parent
+		while parent and not visible_ids.has(parent):
+			visible_ids[parent] = rows[parent]
+			parent = rows[parent].tree_parent
+	var keys := visible_ids.keys()
+	keys.sort()
+	for key in keys:
+		if not rows[key].tree_parent:
+			_tree_row(root, rows[key], visible_ids, collapsed_ids)

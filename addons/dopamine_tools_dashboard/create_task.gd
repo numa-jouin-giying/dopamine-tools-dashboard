@@ -69,7 +69,7 @@ func _ready() -> void:
 			undo_requested.emit(editing))
 
 
-func open_form(rows: Dictionary, selected: Array, text: String) -> void:
+func open_form(rows: Dictionary, selected: Array, text: String, parent_id := "") -> void:
 	editing = {}
 	title = "タスクを追加"
 	template = text
@@ -83,7 +83,7 @@ func open_form(rows: Dictionary, selected: Array, text: String) -> void:
 	minutes.value = 0
 	agent.select(0)
 	priority.select(1)
-	_show(rows, selected)
+	_show(rows, selected, parent_id)
 
 
 # Edit the settings of an existing ticket. Status changes stay in the status dialog.
@@ -105,12 +105,12 @@ func open_edit(item: Dictionary, rows: Dictionary) -> void:
 	_show(others, item.deps)
 
 
-func _show(rows: Dictionary, selected: Array) -> void:
+func _show(rows: Dictionary, selected: Array, parent_id := "") -> void:
 	error.text = ""
 	hierarchy.clear()
 	hierarchy.add_item("親タスク（分類用）　なし")
 	hierarchy.set_item_metadata(0, "")
-	var current: String = editing.get("parent_id", "")
+	var current: String = editing.get("parent_id", parent_id)
 	if current and not rows.has(current):
 		hierarchy.add_item("親タスク　" + current + "（不明）")
 		hierarchy.set_item_metadata(1, current)

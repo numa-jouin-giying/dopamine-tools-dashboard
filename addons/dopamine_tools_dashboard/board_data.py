@@ -241,6 +241,7 @@ def collect(root, request=None):
             for parent in row['deps']:
                 if parent in rows:
                     rows[parent]['children'].append(key)
+    hierarchy(rows)
     template = tasks.parent / 'Templates' / 'Task.md'
     body = template.read_text() if template.is_file() else ''
     heading = re.search(r'^# .+$', body, re.M)
@@ -285,6 +286,43 @@ def create(tasks, rows, request):
             except FileExistsError:
                 continue
         return dict(id=key)
+
+
+def hierarchy(rows):
+    """Build a display forest without changing dependencies or hiding malformed tickets."""
+    children = {key: [] for key in rows}
+    for key, row in rows.items():
+        parent = row.get('parent_id', '')
+        seen = {key}
+        cursor = parent
+        while cursor in rows:
+            if cursor in seen:
+                parent = ''
+                break
+            seen.add(cursor)
+            cursor = rows[cursor].get('parent_id', '')
+        row['tree_parent'] = parent if parent in rows else ''
+        if row['tree_parent']:
+            children[parent].append(key)
+
+    def visit(key, root):
+        row = rows[key]
+        row['tree_root'] = root
+        row['subtasks'] = sorted(children[key])
+        if children[key]:
+            counts = [visit(child, root) for child in children[key]]
+            totals = tuple(map(sum, zip(*counts)))
+        else:
+            done = row['status'] == 'done'
+            minutes = row.get('minutes') or 0
+            totals = (1, int(done), int(row['status'] == 'running'),
+                      0 if done else minutes, int(not done and not minutes))
+        row['progress'] = dict(zip(('total', 'done', 'running', 'minutes', 'unknown'), totals))
+        return totals
+
+    for key, row in rows.items():
+        if not row['tree_parent']:
+            visit(key, key)
 
 
 def annotate(rows):
