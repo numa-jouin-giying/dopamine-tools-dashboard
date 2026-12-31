@@ -184,6 +184,20 @@ class EditTest(unittest.TestCase):
         self.edit(self.request(action='undo'))
         self.assertEqual(self.read(self.path)[0]['parent_id'], 'TASK-003')
 
+    def test_done_parent_only(self):
+        self.write('done')
+        before, body, _ = self.read(self.path)
+        for parent in ('TASK-001', 'TASK-003', ''):
+            self.edit(self.request(action='reparent', parent_id=parent, agent='claude', parents=[]))
+            meta, updated, _ = self.read(self.path)
+            self.assertEqual(meta.pop('parent_id', ''), parent)
+            self.assertEqual(meta, before)
+            self.assertEqual(updated.split('## AI作業ログ')[0], body.split('## AI作業ログ')[0])
+        self.edit(self.request(action='undo'))
+        self.assertEqual(self.read(self.path)[0]['parent_id'], 'TASK-003')
+        with self.assertRaises(ValueError):
+            self.edit(self.request(action='reparent', parent_id='TASK-002'))
+
     def test_invalid_hierarchy(self):
         self.rows['TASK-003']['parent_id'] = 'TASK-001'
         self.rows['TASK-001']['parent_id'] = 'TASK-002'

@@ -19,7 +19,7 @@ const STATES := {
 const ACTIONS := ["needs_input", "review", "recovery", "blocked"]
 const SOURCE := "res://addons/dopamine_tools_dashboard/board_data.py"
 # Settings are locked while the Runner owns the ticket and after approval.
-const LOCKED := ["running", "unknown", "recovery", "done"]
+const LOCKED := ["running", "unknown", "recovery"]
 const AGENTS := {"codex": "Codex", "claude": "Claude"}
 const PRIORITIES := {"high": "高", "mid": "中", "low": "低"}
 
@@ -219,10 +219,18 @@ func _write(data: Dictionary, error_label: Label) -> Dictionary:
 
 
 func _submit_form(data: Dictionary) -> void:
-	if data.get("action") != "edit":
+	if data.get("action") not in ["edit", "reparent"]:
 		_create(data)
 		return
 	var item: Dictionary = form.editing
+	if data.action == "reparent":
+		if data.parent_id == item.parent_id:
+			form.error.text = "変更はありません"
+			return
+		_ask_edit(data, item.id + " の親タスクを変更しますか？",
+				"%s → %s" % [item.parent_id if item.parent_id else "なし",
+				data.parent_id if data.parent_id else "なし"], "保存する")
+		return
 	var lines := []
 	if data.title != item.title:
 		lines.append("タスク名  %s → %s" % [item.title, data.title])
@@ -256,6 +264,7 @@ func _submit_form(data: Dictionary) -> void:
 func _confirm_undo(item: Dictionary) -> void:
 	_ask_edit({"action": "undo", "id": item.id, "revision": item.revision},
 			item.id + " の直前の編集を取り消しますか？",
+			"完了状態のまま親タスクを元に戻します。" if item.status == "done" else
 			"タスク名・本文・担当 AI・優先度・親タスク・先行タスク・見積を編集前に戻します。\n状態とレビュー履歴は変わりません。",
 			"元に戻す")
 
@@ -523,10 +532,12 @@ func _add_card(item: Dictionary, pos: Vector2) -> void:
 		change.tooltip_text = "実行中は変更できません。復旧待ちはタスク名から操作してください"
 	change.pressed.connect(_edit_status.bind(item.id))
 	var settings := Button.new()
-	settings.text = "編集"
+	settings.text = "親を変更" if item.status == "done" else "編集"
 	settings.disabled = item.status in LOCKED
-	settings.tooltip_text = "実行中・復旧待ち・完了のタスクは編集できません" if settings.disabled \
+	settings.tooltip_text = "実行中・復旧待ちのタスクは編集できません" if settings.disabled \
 			else "タスク名・本文・担当 AI・優先度・親タスク・先行タスク・見積を変更"
+	if item.status == "done":
+		settings.tooltip_text = "完了状態のまま親タスクを変更"
 	settings.pressed.connect(_edit_settings.bind(item.id))
 	footer.add_child(settings)
 	footer.add_child(change)

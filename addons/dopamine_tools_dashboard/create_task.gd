@@ -6,6 +6,7 @@ signal undo_requested(item: Dictionary)
 
 var task_name := LineEdit.new()
 var body := TextEdit.new()
+var heading := Label.new()
 var hierarchy := OptionButton.new()
 var parents := ItemList.new()
 var agent := OptionButton.new()
@@ -47,7 +48,6 @@ func _ready() -> void:
 	box.add_child(body)
 	hierarchy.fit_to_longest_item = false
 	box.add_child(hierarchy)
-	var heading := Label.new()
 	heading.text = "先行タスク（実行条件・複数選択可）"
 	box.add_child(heading)
 	parents.select_mode = ItemList.SELECT_TOGGLE
@@ -125,12 +125,25 @@ func _show(rows: Dictionary, selected: Array) -> void:
 		parents.set_item_metadata(index, item.id)
 		if item.id in selected:
 			parents.select(index, false)
-	parents.visible = not rows.is_empty()
-	popup_centered_clamped(Vector2i(680, 620))
-	task_name.grab_focus()
+	var done: bool = editing.get("status") == "done"
+	task_name.visible = not done
+	body.visible = not done
+	agent.get_parent().visible = not done
+	heading.visible = not done
+	parents.visible = not done and not rows.is_empty()
+	notice.text = "完了状態のまま親タスクだけを変更します。" if done else "レビュー履歴と AI 作業ログは編集対象外で、そのまま残ります。"
+	popup_centered_clamped(Vector2i(680, 220 if done else 620))
+	if done:
+		hierarchy.grab_focus()
+	else:
+		task_name.grab_focus()
 
 
 func _submit() -> void:
+	if editing.get("status") == "done":
+		submitted.emit({"action": "reparent", "id": editing.id, "revision": editing.revision,
+				"parent_id": hierarchy.get_selected_metadata()})
+		return
 	if task_name.text.strip_edges().is_empty():
 		error.text = "タスク名を入力してください"
 		return

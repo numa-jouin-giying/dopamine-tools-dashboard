@@ -122,8 +122,8 @@ def edit(logs, path, request, read, update, rows):
             raise ValueError('チケットが変更されました。一覧を更新してください')
         if meta['status'] == 'running':
             raise ValueError('実行中のタスクは編集できません。終了または復旧後に編集してください')
-        if meta['status'] == 'done':
-            raise ValueError('完了したタスクは編集できません。変更する場合は先に未着手へ戻してください')
+        if meta['status'] == 'done' and request.get('action') not in ('reparent', 'undo'):
+            raise ValueError('完了したタスクは親タスクのみ変更できます')
         if (logs / f'{key}.push.json').exists():
             raise ValueError('送信保留中です。レビュー画面からプッシュを再試行してください')
         before = settings(meta, body, path.stem)
@@ -132,6 +132,8 @@ def edit(logs, path, request, read, update, rows):
             if not backup or backup['after'] != revision(raw):
                 raise ValueError('元に戻せる編集がありません（編集後にチケットが更新されています）')
             values = backup['before']
+        elif request.get('action') == 'reparent':
+            values = dict(before, parent_id=request['parent_id'])
         else:
             values = {name: request[name] for name in FIELDS if name != 'parent_id'}
             if request.get('parent_id') is not None:
@@ -139,23 +141,26 @@ def edit(logs, path, request, read, update, rows):
         values.setdefault('parent_id', before['parent_id'])
         check_parent(key, values['parent_id'], rows, before['parent_id'])
         values = dict(values, title=values['title'].strip(), spec=values['spec'].strip())
-        check_settings(key, values, rows, before['parents'])
         changed = [name for name in FIELDS if values[name] != before[name]]
         if not changed:
             raise ValueError('変更はありません')
-        if meta['status'] == 'ready' and not values['spec']:
-            raise ValueError('実行待ちのタスクには作業内容が必要です')
-        prefix, _, _, rest = split(body, path.stem)
-        body = prefix + f"# {values['title']}\n\n" + (values['spec'] + '\n' if values['spec'] else '')
-        body += '\n' + rest if rest else ''
-        meta = dict(meta, agent=values['agent'], priority=values['priority'], depends_on=values['parents'])
+        if changed != ['parent_id']:
+            if meta['status'] == 'done':
+                raise ValueError('完了したタスクは親タスクのみ変更できます')
+            check_settings(key, values, rows, before['parents'])
+            if meta['status'] == 'ready' and not values['spec']:
+                raise ValueError('実行待ちのタスクには作業内容が必要です')
+            prefix, _, _, rest = split(body, path.stem)
+            body = prefix + f"# {values['title']}\n\n" + (values['spec'] + '\n' if values['spec'] else '')
+            body += '\n' + rest if rest else ''
+            meta = dict(meta, agent=values['agent'], priority=values['priority'], depends_on=values['parents'])
+            meta.pop('estimate_minutes', None)
+            if values['minutes']:
+                meta['estimate_minutes'] = values['minutes']
         if values['parent_id']:
             meta['parent_id'] = values['parent_id']
         else:
             meta.pop('parent_id', None)
-        meta.pop('estimate_minutes', None)
-        if values['minutes']:
-            meta['estimate_minutes'] = values['minutes']
         summary = ', '.join(describe(name, before[name], values[name]) for name in changed)
         label = '編集を取り消し' if request.get('action') == 'undo' else '編集'
         # Keep the full previous ticket before overwriting. Undo restores only the settings.
@@ -218,11 +223,11 @@ def collect(root, request=None):
     logs = root / 'logs'
     if request is not None:
         action = request.get('action')
-        if action in ('status', 'edit', 'undo') and request.get('id') not in paths:
+        if action in ('status', 'edit', 'undo', 'reparent') and request.get('id') not in paths:
             raise ValueError('タスクが見つかりません。一覧を更新してください')
         if action == 'status':
             return change_status(logs, paths[request['id']], request, read, update)
-        if action in ('edit', 'undo'):
+        if action in ('edit', 'undo', 'reparent'):
             return edit(logs, paths[request['id']], request, read, update, rows)
         return create(tasks, rows, request)
     for key, row in rows.items():
